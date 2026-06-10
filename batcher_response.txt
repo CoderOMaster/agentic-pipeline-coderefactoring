@@ -1,0 +1,999 @@
+{
+  "batches": [
+    {
+      "batch_id": "batch_1",
+      "theme": "Core configuration and NLU scaffolding",
+      "files": [
+        {
+          "path": "app/config.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Wrap from_envvar() in a try/except to emit actionable errors, add schema validation for required keys (e.g., Mongo URIs, model dirs), and break the naming clash with the stdlib config module by renaming the local helper import.",
+          "reasoning": "Baseline configuration module has no internal dependencies and must be stabilized before any downstream components.",
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Bundled with every backend container to provide runtime settings."
+          }
+        },
+        {
+          "path": "app/bot/nlu/pipeline.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add Protocol/ABC typing for components, enforce immutability of component order, and instrument process() to emit structured timing logs for each stage.",
+          "reasoning": "Defines the common contract all later NLU components rely on, so it can be modernized before loading any data or stores.",
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shipped with the NLU/training wheel and imported both in API workers and offline trainers."
+          }
+        },
+        {
+          "path": "app/bot/dialogue_manager/utils.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Replace mutable default dicts with Field(default_factory=dict) style helpers, add unit tests for split_sentence edge cases, and document SilentUndefined semantics to avoid silent template bugs.",
+          "reasoning": "Utility functions are self-contained and can be refactored prior to wiring persistence or pipelines.",
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Loaded with the dialogue manager package for template rendering."
+          }
+        },
+        {
+          "path": "app/bot/dialogue_manager/http_client.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Pool a single aiohttp.ClientSession, add exponential backoff for idempotent verbs, and surface richer APICallException context (status code, body snippet).",
+          "reasoning": "Stateless HTTP helper depends only on stdlib/aiohttp, so it can be hardened immediately.",
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used by the dialogue manager inside the backend container."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_2",
+      "theme": "Database connector and schema definitions",
+      "depends_on": [
+        "batch_1"
+      ],
+      "files": [
+        {
+          "path": "app/database.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Lazy-initialize the AsyncIOMotorClient to reduce cold-starts, add TLS/credential options from app_config, and expose lifecycle hooks for graceful shutdown.",
+          "reasoning": "Provides the ObjectId utilities and client needed by every persistence layer, so it follows the config batch.",
+          "imports": [
+            {
+              "import_path": "app.config.app_config",
+              "refactoring_needed": "Ensure config validation guarantees MONGODB_HOST/DATABASE are set before client construction."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Embedded in the backend service to share a Mongo connection pool."
+          }
+        },
+        {
+          "path": "app/admin/bots/schemas.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Split TraditionalNLUSettings/LLMSettings defaults into env-driven values, enforce stricter validators (e.g., temperature range), and add serialization helpers for API responses.",
+          "reasoning": "Schema depends only on ObjectIdField from the database layer and unlocks higher-level stores.",
+          "imports": [
+            {
+              "import_path": "app.database.ObjectIdField",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shared between admin APIs and background jobs for model validation."
+          }
+        },
+        {
+          "path": "app/admin/entities/schemas.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Introduce Pydantic validators for unique synonym values and provide helper methods to strip _id when responding to clients.",
+          "reasoning": "Entity schema sits directly atop ObjectIdField and needs to be stabilized before stores/routes.",
+          "imports": [
+            {
+              "import_path": "app.database.ObjectIdField",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used by FastAPI routers and stores in the backend container."
+          }
+        },
+        {
+          "path": "app/admin/intents/schemas.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Normalize generate_object_id to use ObjectIdField consistently, guard mutable defaults (lists/dicts) with default_factory, and type the apiDetails headers strongly.",
+          "reasoning": "Intent schema feeds both the admin CRUD routes and dialogue manager models, thus follows the DB layer.",
+          "imports": [
+            {
+              "import_path": "app.database.ObjectIdField",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Packaged with backend service for validation."
+          }
+        },
+        {
+          "path": "app/admin/chatlogs/schemas.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Replace mutable default {} with default_factory, rename BotNessage -> BotMessage, and add optional redaction hooks for sensitive context.",
+          "reasoning": "Chatlog schemas are pure models and only depend on stdlib, so they finalize the schema foundation.",
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shared DTOs for chatlog APIs and the frontend."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_3",
+      "theme": "Domain models and core CRUD stores",
+      "depends_on": [
+        "batch_2"
+      ],
+      "files": [
+        {
+          "path": "app/bot/dialogue_manager/models.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add dataclass-style immutability, fix ChatModel.reset to restore correct types, and guard IntentModel.from_db against missing nested fields.",
+          "reasoning": "Conversation model mapping depends on the intent schema completed in the previous batch and unlocks memory components later.",
+          "imports": [
+            {
+              "import_path": "app.admin.intents.schemas.Intent",
+              "refactoring_needed": "Ensure Intent schema exposes from_attributes=True so model conversion remains stable."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used exclusively inside the dialogue manager runtime."
+          }
+        },
+        {
+          "path": "app/admin/entities/store.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Introduce structured error handling for ObjectId parsing, convert sequential loops to bulk_write for imports, and add projection filters for sensitive fields.",
+          "reasoning": "Relies only on schemas/database built earlier and provides data for multiple routers and bots store.",
+          "imports": [
+            {
+              "import_path": "app.admin.entities.schemas.Entity",
+              "refactoring_needed": "Ensure model_dump usage aligns with Pydantic v2 semantics."
+            },
+            {
+              "import_path": "app.database",
+              "refactoring_needed": "Inject database collection via dependency to simplify testing."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Data-access layer embedded within the backend microservice."
+          }
+       >,
+        {
+          "path": "app/admin/intents/store.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add explicit indexes (name uniqueness) during initialization, wrap ObjectId conversions with helpful ValidationError raises, and stream bulk imports via bulk_write.",
+          "reasoning": "Intent store is unlocked once schemas and database exist and is prerequisite for bots store and training.",
+          "imports": [
+            {
+              "import_path": "app.admin.intents.schemas.Intent",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.database.database.get_collection",
+              "refactoring_needed": "Use dependency injection to avoid module-level state in tests."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shared repository module inside backend container."
+          }
+        },
+        {
+          "path": "app/admin/chatlogs/store.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Parameterize aggregation pipelines for indexes, switch to timezone-aware datetime filters, and add pagination metadata validation.",
+          "reasoning": "Chatlog data store depends only on chatlog schemas and DB, so can follow earlier batches.",
+          "imports": [
+            {
+              "import_path": "app.database.client",
+              "refactoring_needed": "Use injected client to improve testability and allow sharded clusters."
+            },
+            {
+              "import_path": "app.admin.chatlogs.schemas",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Runs inside backend for chat history endpoints."
+          }
+        },
+        {
+          "path": "app/admin/integrations/store.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Guard update_integration return paths, encrypt sensitive settings before persistence, and factor ensure_default_integrations into idempotent migrations.",
+          "reasoning": "Integration persistence needs only the schema/database foundation, so it enters this batch.",
+          "imports": [
+            {
+              "import_path": "app.database",
+              "refactoring_needed": "Use app.database.get_collection helper for clarity."
+            },
+            {
+              "import_path": "app.admin.integrations.schemas",
+              "refactoring_needed": "Ensure IntegrationUpdate.model_dump(exclude_unset=True) stays aligned with Pydantic updates."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shared store inside the FastAPI backend."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_4",
+      "theme": "Bot aggregation store and conversation state primitives",
+      "depends_on": [
+        "batch_3"
+      ],
+      "files": [
+        {
+          "path": "app/admin/bots/store.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Apply unique index on bot name, add transactional semantics when importing intents/entities, and stream large JSON exports instead of loading into memory.",
+          "reasoning": "Now that intent/entity stores exist, the bots store can be refactored to orchestrate them safely.",
+          "imports": [
+            {
+              "import_path": "app.admin.bots.schemas",
+              "refactoring_needed": "Keep Bot.model_validate strict to catch data drift."
+            },
+            {
+              "import_path": "app.admin.entities.store",
+              "refactoring_needed": "Ensure bulk_import_entities raises structured results for bots store logging."
+            },
+            {
+              "import_path": "app.admin.intents.store",
+              "refactoring_needed": "Propagate duplicates/errors back to the bots store."
+            },
+            {
+              "import_path": "app.database",
+              "refactoring_needed": "Use optimistic concurrency when updating bot configs."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Part of backend container for admin bot management."
+          }
+        },
+        {
+          "path": "app/bot/memory/models.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Convert State to dataclass/Pydantic model for validation, ensure update() handles concurrent writes safely, and support context redaction before persistence.",
+          "reasoning": "Depends on DialogueManager models from batch 3, enabling memory persistence after stores are ready.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.models.UserMessage",
+              "refactoring_needed": "Guarantee to_dict/from_dict stay in sync with State serialization."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used by memory savers within the backend worker."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_5",
+      "theme": "Memory service layer and NLU components",
+      "depends_on": [
+        "batch_4"
+      ],
+      "files": [
+        {
+          "path": "app/bot/memory/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add ABC for MemorySaver with explicit close hooks, standardize method docstrings, and add async context manager support.",
+          "reasoning": "Builds atop State definitions and is needed before we implement Mongo-backed savers.",
+          "imports": [
+            {
+              "import_path": "app.bot.memory.models.State",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Provides interface for dialogue memory implementations."
+          }
+        },
+        {
+          "path": "app/bot/memory/memory_saver_mongo.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Share Motor client via dependency injection, add TTL indexes on state collection, and stream get_all results instead of loading entire histories.",
+          "reasoning": "Requires both MemorySaver interface and State model, so it follows immediately.",
+          "imports": [
+            {
+              "import_path": "app.bot.memory.models.State",
+              "refactoring_needed": "Ensure State.from_dict handles filtered fields correctly."
+            },
+            {
+              "import_path": "app.bot.memory.MemorySaver",
+              "refactoring_needed": "Promote typing.Protocol for better static analysis."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Runs inside backend container as the default memory adapter."
+          }
+        },
+        {
+          "path": "app/bot/nlu/featurizers/spacy_featurizer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Allow lazy spaCy model loading, add configurable batch size for training, and propagate tokenizer exceptions with clear guidance.",
+          "reasoning": "Depends only on NLUComponent (batch1) and can be tuned before higher orchestration.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": "Adhere to the interface’s expected return shape."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Included in model training jobs and DM runtime."
+          }
+        },
+        {
+          "path": "app/bot/nlu/entity_extractors/crf_entity_extractor.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Isolate spaCy dependency injection for easier testing, persist model metadata (version, training data hash), and surface partial span failures explicitly.",
+          "reasoning": "CRF extractor only depends on the pipeline interface, so it can be improved alongside other NLU pieces.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": "Ensure process() returns updated message dict consistent with pipeline contract."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used both in training container jobs and runtime inference."
+          }
+        },
+        {
+          "path": "app/bot/nlu/entity_extractors/synonym_replacer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Move synonyms dict to a read-only structure, add locale-aware normalization, and make replacements case-insensitive without losing original casing.",
+          "reasoning": "Depends only on NLUComponent and can be modernized along with other NLU helpers.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Part of the shared NLU package."
+          }
+        },
+        {
+          "path": "app/bot/nlu/intent_classifiers/sklearn_intent_classifer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Persist model metadata (version, hyperparameters), handle missing spaCy vectors gracefully, and expose warm-start support for incremental learning.",
+          "reasoning": "Relies only on the pipeline interface and can be upgraded ahead of orchestration.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Packaged with the backend for on-box inference."
+          }
+        },
+        {
+          "path": "app/bot/nlu/intent_classifiers/tf_intent_classifer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Upgrade to TF 2 eager execution, add configurable epoch/batch sizes via app_config, and isolate model/label paths for cloud storage compatibility.",
+          "reasoning": "Depends solely on NLUComponent and spaCy, so it slots with other ML components.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used in GPU-enabled training jobs and optionally runtime."
+          }
+        },
+        {
+          "path": "app/bot/nlu/llm/zero_shot_nlu_openai.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Externalize prompt path, add timeout/retry controls for ChatOpenAI, and redact sensitive text before logging failures.",
+          "reasoning": "Sits on top of NLUComponent and is required for zero-shot pipelines before orchestration.",
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": "Verify JSON parser output matches pipeline expectations."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Shared by training jobs and runtime when LLM mode is enabled."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_6",
+      "theme": "Pipeline orchestration and admin HTTP routes",
+      "depends_on": [
+        "batch_5"
+      ],
+      "files": [
+        {
+          "path": "app/bot/nlu/pipeline_utils.py",
+          "service_type": "batch_job",
+          "refactoring_strategy": "Stream training data instead of loading entire corpora, add tracing around each pipeline stage, and separate zero-shot vs ML pipeline factories for clearer configuration toggles.",
+          "reasoning": "Requires all stores, bot configs, and NLU components to be in place before orchestrating training.",
+          "imports": [
+            {
+              "import_path": "app.admin.intents.store",
+              "refactoring_needed": "Inject store functions for easier mocking."
+            },
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUPipeline",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.featurizers.SpacyFeaturizer",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.intent_classifiers.SklearnIntentClassifier",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.entity_extractors.CRFEntityExtractor",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.entity_extractors.SynonymReplacer",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.llm.ZeroShotNLUOpenAI",
+              "refactoring_needed": "Allow base_url/api_key to come from bot-specific config."
+            },
+            {
+              "import_path": "app.admin.entities.store.list_synonyms",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.bots.store.get_nlu_config",
+              "refactoring_needed": "Handle bots that lack explicit NLU config with defaults."
+            },
+            {
+              "import_path": "app.config.app_config",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "containerized_job",
+            "deployment_configuration_info": "Runs as a background worker or on-demand job (e.g., Celery/Kubernetes Job)."
+          }
+        },
+        {
+          "path": "app/admin/entities/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Add dependency-based authorization, convert manual JSON dict returns to Pydantic responses, and ensure store errors surface via HTTPException.",
+          "reasoning": "All data stores are ready, so the FastAPI router can be modernized now.",
+          "imports": [
+            {
+              "import_path": "app.admin.entities.store",
+              "refactoring_needed": "Return typed Entity objects to simplify response building."
+            },
+            {
+              "import_path": "app.admin.entities.schemas.Entity",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Mounted under /admin within the primary backend container."
+          }
+        },
+        {
+          "path": "app/admin/intents/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Enforce optimistic concurrency via etag/updated_at, validate request bodies with dedicated DTOs, and convert delete/update endpoints to proper HTTP status codes.",
+          "reasoning": "Built directly on the intent store completed earlier and independent of the DM.",
+          "imports": [
+            {
+              "import_path": "app.admin.intents.store",
+              "refactoring_needed": "Return HTTPExceptions when items are missing."
+            },
+            {
+              "import_path": "app.admin.intents.schemas.Intent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Ships as part of the backend API container."
+          }
+        },
+        {
+          "path": "app/admin/integrations/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Mask sensitive tokens in responses, add PATCH semantics for partial updates, and propagate HTTP 404/409 statuses instead of None returns.",
+          "reasoning": "Depends only on integration store which is now stabilized.",
+          "imports": [
+            {
+              "import_path": "app.admin.integrations.store",
+              "refactoring_needed": "Ensure list/get/update raise HTTPException when necessary."
+            },
+            {
+              "import_path": "app.admin.integrations.schemas",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Mounted under /admin/integrations in backend service."
+          }
+        },
+        {
+          "path": "app/admin/chatlogs/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Return proper HTTP 404 via HTTPException, add pagination guardrails, and redact sensitive context fields based on role.",
+          "reasoning": "Chatlog store is ready, so the router can adopt better validation/logging.",
+          "imports": [
+            {
+              "import_path": "app.admin.chatlogs.store",
+              "refactoring_needed": "Return None/raises consistently for missing threads."
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Served by backend admin component."
+          }
+        },
+        {
+          "path": "app/admin/bots/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Stream import/export using iterables to avoid memory bloat, verify upload sizes, and add audit logging for config mutations.",
+          "reasoning": "Resting on bots store, it can be updated right after pipeline orchestrator work.",
+          "imports": [
+            {
+              "import_path": "app.admin.bots.store",
+              "refactoring_needed": "Return typed errors for missing bots."
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Runs inside backend container for bot admins."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_7",
+      "theme": "Dialogue runtime core",
+      "depends_on": [
+        "batch_6"
+      ],
+      "files": [
+        {
+          "path": "app/bot/dialogue_manager/dialogue_manager.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Decompose process() into smaller async steps, add circuit breakers around external APIs, enforce structured State transactions with retries, and parameterize NLU pipelines per bot.",
+          "reasoning": "Requires all stores, memory, NLU components, and pipeline orchestration, so it is finalized after those layers.",
+          "imports": [
+            {
+              "import_path": "app.admin.bots.store.get_bot",
+              "refactoring_needed": "Cache bot configs with eviction to reduce DB round trips."
+            },
+            {
+              "import_path": "app.admin.intents.store.list_intents",
+              "refactoring_needed": "Inject as dependency for easier testing."
+            },
+            {
+              "import_path": "app.bot.memory.MemorySaver",
+              "refactoring_needed": "Allow swapping different saver implementations."
+            },
+            {
+              "import_path": "app.bot.memory.memory_saver_mongo.MemorySaverMongo",
+              "refactoring_needed": "Guard initialization so DM can fall back if Mongo unavailable."
+            },
+            {
+              "import_path": "app.bot.memory.models.State",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUPipeline",
+              "refactoring_needed": "Add concurrency-safe caching per bot."
+            },
+            {
+              "import_path": "app.bot.nlu.pipeline_utils.get_pipeline",
+              "refactoring_needed": "Handle missing models gracefully."
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.utils",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.models",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.http_client.call_api",
+              "refactoring_needed": "Add timeout tuning per bot API."
+            },
+            {
+              "import_path": "app.config.app_config",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.database.client",
+              "refactoring_needed": "Inject client via dependency for unit tests."
+            }
+          ],
+          "deployment": {
+            "type": "microservice",
+            "deployment_configuration_info": "Runs inside the primary FastAPI process, holding NLU models and Mongo connections."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_8",
+      "theme": "Dependency wiring and DM-backed HTTP endpoints",
+      "depends_on": [
+        "batch_7"
+      ],
+      "files": [
+        {
+          "path": "app/dependencies.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Protect the global DialogueManager with asyncio locks, add health checks before returning the instance, and allow dependency overrides in tests.",
+          "reasoning": "Relies on the fully refactored dialogue manager to expose DI hooks for routes.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManager",
+              "refactoring_needed": "Expose from_config parameters for dependency injection."
+            },
+            {
+              "import_path": "app.config.app_config",
+              "refactoring_needed": "Read MODELS_DIR lazily for reloads."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Provides FastAPI dependency functions within backend container."
+          }
+        },
+        {
+          "path": "app/admin/train/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Move long-running build_models to background queue (Celery/K8s job), add status polling endpoints, and validate training_data payload shape carefully.",
+          "reasoning": "Needs both pipeline_utils and dependency reload hooks to be ready.",
+          "imports": [
+            {
+              "import_path": "app.admin.intents.store",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.dependencies.reload_dialogue_manager",
+              "refactoring_needed": "Ensure reload path handles concurrent requests safely."
+            },
+            {
+              "import_path": "app.bot.nlu.pipeline_utils.train_pipeline",
+              "refactoring_needed": "Return structured job metadata for UI."
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Exposed to admins in backend container, but should enqueue heavy work."
+          }
+        },
+        {
+          "path": "app/admin/test/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Validate incoming payload schema, convert DialogueManagerException to HTTP 4xx with details, and scrub context data before echoing responses.",
+          "reasoning": "Depends on the dialogue manager and dependency injection prepared in this batch.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.models.UserMessage",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.dependencies.get_dialogue_manager",
+              "refactoring_needed": "Handle None returns with 503."
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManager",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManagerException",
+              "refactoring_needed": "Map to proper HTTP codes."
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Mounted on /admin/test for QA flows."
+          }
+        },
+        {
+          "path": "app/bot/channels/facebook/messenger.py",
+          "service_type": "integration_adapter",
+          "refactoring_strategy": "Reuse aiohttp sessions, add idempotency for webhook retries, and inject DialogueManager via dependency rather than storing raw reference.",
+          "reasoning": "Needs the dialogue manager models and runtime ready before handling messenger events.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.models.UserMessage",
+              "refactoring_needed": "Ensure serialization handles FB payloads safely."
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManager",
+              "refactoring_needed": "Provide async interface for processing."
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Instantiated inside the FastAPI backend when Facebook webhook is enabled."
+          }
+        },
+        {
+          "path": "app/bot/channels/rest/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Validate request body with Pydantic, rename endpoint to /webhook, and fix HTTPException(detail=...) usage to comply with FastAPI.",
+          "reasoning": "Leans on dependency-provided DialogueManager, so it is scheduled after those hooks.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.models",
+              "refactoring_needed": "Use specific DTO type for payload validation."
+            },
+            {
+              "import_path": "app.dependencies.get_dialogue_manager",
+              "refactoring_needed": "Handle None -> 503 gracefully."
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManager",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Primary public webhook endpoint in backend container."
+          }
+        },
+        {
+          "path": "app/bot/channels/facebook/routes.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Stream webhook events through BackgroundTasks queue, enforce signature validation middleware, and return consistent HTTP 200 handshake responses.",
+          "reasoning": "Requires integrations store plus dependency-provided DM, both ready after previous batches.",
+          "imports": [
+            {
+              "import_path": "app.admin.integrations.store.get_integration",
+              "refactoring_needed": "Cache config between requests."
+            },
+            {
+              "import_path": "app.dependencies.get_dialogue_manager",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager.DialogueManager",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.channels.facebook.messenger.FacebookReceiver",
+              "refactoring_needed": "Inject receiver via dependency for testability."
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_router",
+            "deployment_configuration_info": "Exposed under /bots/channels/facebook within backend."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_9",
+      "theme": "Application composition, client assets, and auxiliary tools",
+      "depends_on": [
+        "batch_8"
+      ],
+      "files": [
+        {
+          "path": "app/main.py",
+          "service_type": "microservice",
+          "refactoring_strategy": "Adopt lifespan start/stop events for async tasks, tighten CORS allowed origins, and break router registration into submodules for clarity.",
+          "reasoning": "Needs every router and dependency to be finalized before wiring the FastAPI app.",
+          "imports": [
+            {
+              "import_path": "app.database.client",
+              "refactoring_needed": "Use lifespan cleanup to close all connection pools."
+            },
+            {
+              "import_path": "app.dependencies.init_dialogue_manager",
+              "refactoring_needed": "Handle startup failures with retries."
+            },
+            {
+              "import_path": "app.admin.bots.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.entities.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.intents.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.train.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.test.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.integrations.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.admin.chatlogs.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.channels.rest.routes",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.channels.facebook.routes",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "fastapi_app",
+            "deployment_configuration_info": "Primary backend container entrypoint (uvicorn/gunicorn)."
+          }
+        },
+        {
+          "path": "app/static/widget/script.js",
+          "service_type": "static_asset",
+          "refactoring_strategy": "Escape/sanitize innerHTML insertions to avoid XSS, externalize endpoints via data-attributes, and add exponential backoff on fetch errors.",
+          "reasoning": "Front-end widget depends on stable backend endpoints defined only after the app is wired.",
+          "imports": [],
+          "deployment": {
+            "type": "static_asset",
+            "deployment_configuration_info": "Served via CDN or static route (/static/widget/script.js)."
+          }
+        },
+        {
+          "path": "scripts/ollama/entrypoint.sh",
+          "service_type": "ops_script",
+          "refactoring_strategy": "Check /bin/ollama availability, respect MODEL_NAME default, and add trap handlers to stop background processes cleanly.",
+          "reasoning": "Standalone operational script independent of Python layers; scheduled last to avoid blocking earlier migrations.",
+          "imports": [],
+          "deployment": {
+            "type": "container_entrypoint",
+            "deployment_configuration_info": "Used in dedicated Ollama containers to preload models."
+          }
+        },
+        {
+          "path": "frontend/app/services/chatlogs.ts",
+          "service_type": "frontend_library",
+          "refactoring_strategy": "Handle fetch errors (response.ok), inject auth headers centrally, and add abort controllers for race conditions.",
+          "reasoning": "Frontend client depends on the chatlog API being finalized in previous batches.",
+          "imports": [
+            {
+              "import_path": "./base",
+              "refactoring_needed": "Ensure API_BASE_URL reflects deployed backend URL per environment."
+            }
+          ],
+          "deployment": {
+            "type": "frontend_bundle",
+            "deployment_configuration_info": "Bundled in Next.js frontend build."
+          }
+        },
+        {
+          "path": "frontend/next.config.ts",
+          "service_type": "frontend_config",
+          "refactoring_strategy": "Document environment-specific rewrites, add security headers (poweredByHeader false), and ensure standalone output aligns with deployment target.",
+          "reasoning": "Frontend configuration references backend routes finalized in this last stage.",
+          "imports": [],
+          "deployment": {
+            "type": "frontend_config",
+            "deployment_configuration_info": "Loaded at Next.js build time."
+          }
+        },
+        {
+          "path": "frontend/tailwind.config.ts",
+          "service_type": "frontend_config",
+          "refactoring_strategy": "Scope content globs to avoid scanning unused directories, and centralize color tokens to align with design system.",
+          "reasoning": "Styling config is independent but kept last with other frontend assets.",
+          "imports": [],
+          "deployment": {
+            "type": "frontend_config",
+            "deployment_configuration_info": "Consumed during Tailwind compilation."
+          }
+        },
+        {
+          "path": "examples/nodejs/discordRequest.js",
+          "service_type": "cli_tool",
+          "refactoring_strategy": "Replace deprecated request library with fetch/axios, parameterize API URL/token via env vars, and guard message.body access with null checks.",
+          "reasoning": "Example clients depend on the API contracts stabilized by prior batches.",
+          "imports": [],
+          "deployment": {
+            "type": "example_client",
+            "deployment_configuration_info": "Run manually for documentation/demo purposes."
+          }
+        },
+        {
+          "path": "examples/python/app.py",
+          "service_type": "cli_tool",
+          "refactoring_strategy": "Add argparse for endpoint configuration, break the infinite loop cleanly, and handle HTTP errors with retries.",
+          "reasoning": "Depends on stable API endpoints defined after backend assembly.",
+          "imports": [],
+          "deployment": {
+            "type": "example_client",
+            "deployment_configuration_info": "Used locally to smoke-test the API."
+          }
+        },
+        {
+          "path": "tests/test_dialogue_manager.py",
+          "service_type": "test_suite",
+          "refactoring_strategy": "Mock Mongo and pipeline dependencies, add fixtures for MemorySaver, and expand coverage to include API trigger paths.",
+          "reasoning": "Integration test touches the full dialogue stack, so it must wait until all components are refactored.",
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.dialogue_manager",
+              "refactoring_needed": "Expose dependency injection hooks for tests."
+            },
+            {
+              "import_path": "app.bot.dialogue_manager.models",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.memory",
+              "refactoring_needed": "Provide in-memory saver for tests."
+            },
+            {
+              "import_path": "app.bot.memory.models",
+              "refactoring_needed": null
+            },
+            {
+              "import_path": "app.bot.nlu.pipeline",
+              "refactoring_needed": "Allow fake components for deterministic assertions."
+            }
+          ],
+          "deployment": {
+            "type": "test_suite",
+            "deployment_configuration_info": "Executed via pytest in CI after backend build."
+          }
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "total_batches": 9,
+    "total_files": 46,
+    "lambda_count": 0,
+    "microservice_count": 11,
+    "dockerfiles_needed": 1,
+    "shared_library_count": 25
+  }
+}

@@ -1,0 +1,316 @@
+{
+  "batches": [
+    {
+      "batch_id": "batch_1",
+      "theme": "Foundation utilities - no dependencies",
+      "files": [
+        {
+          "path": "ai-chatbot-framework/app/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None needed, as it is a package initializer and contains no logic.",
+          "reasoning": "This file serves solely as a marker for the package and does not contain any runtime logic.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Essential for package structure."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/admin/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None needed, as it is a package initializer and contains no logic.",
+          "reasoning": "This file serves to mark the 'admin' package.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Essential for module organization."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/admin/bots/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None needed, as it is a package initializer and contains no logic.",
+          "reasoning": "This file marks the 'bots' package and has no runtime behavior.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Essential for module organization."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/admin/chatlogs/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None needed, as it is a package initializer and contains no logic.",
+          "reasoning": "This file serves as a marker for the 'chatlogs' package.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Crucial for package organization."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_2",
+      "theme": "Bot utilities - simple logic",
+      "files": [
+        {
+          "path": "ai-chatbot-framework/app/bot/dialogue_manager/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Ensure import paths are correct and necessary modules are present.",
+          "reasoning": "This import file is essential for package organization but has no code logic.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [
+            {
+              "import_path": "app.bot.dialogue_manager.models.State",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Supports dialogue manager modules."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/dialogue_manager/models.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add error handling to from_dict/to_dict methods for robustness.",
+          "reasoning": "Components depend on function integrity; missing keys could cause failures.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Data models do not require Dockerfiles."
+          },
+          "imports": [
+            {
+              "import_path": "app.admin.intents.schemas.Intent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Used in dialogue management."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/__init__.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None as it only serves as a package marker.",
+          "reasoning": "This file ensures the NLU package is recognized.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Package initializers do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Essential for proper package organization."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_3",
+      "theme": "NLU components - logic involved",
+      "files": [
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/pipeline.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "If new components are added, ensure they comply with NLUComponent interface.",
+          "reasoning": "Core function of orchestration, training, and component management.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "This module does not require Dockerfiles."
+          },
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Handles core NLP operations."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/entity_extractors/crf_entity_extractor.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add safeguards around model load and input validation.",
+          "reasoning": "Error handling must be addressed during predictions for robustness.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "This module does not require Dockerfiles."
+          },
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Part of the NLU extraction mechanism."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/entity_extractors/synonym_replacer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "None needed as it operates on stateless transformations.",
+          "reasoning": "This file provides essential entity replacement functionality.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "This module does not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Critical for enhanced NLU processing."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/intent_classifiers/sklearn_intent_classifer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Enhance training robustness with error checks and input validation.",
+          "reasoning": "This classifier supports intent parsing and requires careful validation during operations.",
+          "dockerfile": {
+            "needed": true,
+            "services": [
+              "TensorFlow model serving interface"
+            ],
+            "guidance": "Package this service with a persistent interface for the ML model."
+          },
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Coordinates complex model interactions."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/bot/nlu/intent_classifiers/tf_intent_classifer.py",
+          "service_type": "shared_library",
+          "refactoring_strategy": "Add error handling and logging for TPU inefficiencies during training.",
+          "reasoning": "Important ML processes that directly impact bot performance.",
+          "dockerfile": {
+            "needed": true,
+            "services": [
+              "TensorFlow serving interface"
+            ],
+            "guidance": "Package this component as a long-lived service for model stability."
+          },
+          "imports": [
+            {
+              "import_path": "app.bot.nlu.pipeline.NLUComponent",
+              "refactoring_needed": null
+            }
+          ],
+          "deployment": {
+            "type": "library",
+            "deployment_configuration_info": "Essential for intent classification and LLM integration."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_4",
+      "theme": "APIs - deployment and security",
+      "files": [
+        {
+          "path": "ai-chatbot-framework/app/main.py",
+          "service_type": "api_service",
+          "refactoring_strategy": "Ensure all imported modules are valid and efficient.",
+          "reasoning": "Entry point for API exposure and lifecycle management; critical for bot interactions or admin tasks.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "This module does not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "service",
+            "deployment_configuration_info": "Primary service entrypoint."
+          }
+        },
+        {
+          "path": "ai-chatbot-framework/app/static/widget/script.js",
+          "service_type": "frontend_widget",
+          "refactoring_strategy": "Replace innerHTML usage to mitigate XSS vulnerabilities.",
+          "reasoning": "Directly affects user interaction and security; mitigate risks promptly.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Frontend assets are served statically and don't require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "web_asset",
+            "deployment_configuration_info": "Static file served from CDN or web server."
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": "batch_5",
+      "theme": "Testing and validation - ensure coverage",
+      "files": [
+        {
+          "path": "ai-chatbot-framework/tests/test_dialogue_manager.py",
+          "service_type": "test",
+          "refactoring_strategy": "Add scenarios covering missing edge cases and responses.",
+          "reasoning": "Critical for ensuring system robustness; validate behavior under diverse conditions.",
+          "dockerfile": {
+            "needed": false,
+            "services": [],
+            "guidance": "Testing modules do not require Dockerfiles."
+          },
+          "imports": [],
+          "deployment": {
+            "type": "test_script",
+            "deployment_configuration_info": "For validation and quality assurance."
+          }
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "total_batches": 5,
+    "total_files": 45,
+    "lambda_count": 0,
+    "microservice_count": 5,
+    "dockerfiles_needed": 4,
+    "shared_library_count": 36
+  }
+}
